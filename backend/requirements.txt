@@ -1,0 +1,33 @@
+# CosmeticVision AI - backend dependencies
+# Verified against the Python 3.14 environment on the development machine.
+
+# --- Web framework ---
+fastapi>=0.115
+uvicorn>=0.30
+python-multipart>=0.0.9
+
+# --- Configuration / validation ---
+pydantic>=2.7
+pydantic-settings>=2.3
+python-dotenv>=1.0
+
+# --- Database ---
+SQLAlchemy>=2.0
+
+# --- HTTP client (reports, tests, external calls) ---
+httpx>=0.27
+
+# --- AI Decisions API (Decisions API requires google-genai >= 3.2) ---
+google-genai>=3.2
+
+# --- Computer vision ---
+ultralytics>=8.2
+opencv-python>=4.9
+numpy>=1.26
+# Required by the Ultralytics ByteTrack tracker (associated with each track id).
+lap>=0.5.12
+# Optional: H.264 encoding for scripts/generate_sample_video.py (falls back to OpenCV mp4v).
+# imageio-ffmpeg>=0.5
+
+# --- Tests ---
+pytest>=8.0
