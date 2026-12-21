@@ -1,3 +1,4 @@
+import { ChatWidget } from './components/ChatWidget';
 import { useEffect } from 'react';
 import { Layout } from './components/Layout';
 import { useHashRoute } from './hooks/useHashRoute';
@@ -56,7 +57,12 @@ function RoutedApp() {
     }
   }, [routeKey]);
 
-  return <Layout route={route}>{renderPage(route)}</Layout>;
+  return (
+  <>
+    <Layout route={route}>{renderPage(route)}</Layout>
+    <ChatWidget />
+  </>
+);
 }
 
 export default function App() {
