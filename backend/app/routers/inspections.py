@@ -229,16 +229,23 @@ def get_annotated_video(
     batch = _get_batch_or_404(db, batch_id)
     _require_completed(batch)
     path = resolve_storage_file(settings, batch.annotated_video_path)
-    if path is None:
+    if path is None or not path.is_file() or path.stat().st_size <= 0:
         raise APIError(
             404, "video_not_available", "The annotated video is not available for this batch."
         )
+    # The pipeline only publishes a validated H.264 / yuv420p MP4. Starlette's
+    # FileResponse implements HTTP Range (206 / 416), which Chrome uses for
+    # seeking; the explicit Accept-Ranges header makes that contract visible.
     return FileResponse(
         path,
         media_type="video/mp4",
         filename=f"batch_{batch_id:04d}_annotated.mp4",
         content_disposition_type="inline",
-        headers={"X-Content-Type-Options": "nosniff"},
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "no-cache",
+        },
     )
 
 

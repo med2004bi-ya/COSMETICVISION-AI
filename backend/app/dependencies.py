@@ -6,6 +6,7 @@ from fastapi import Request
 
 from .config import Settings, get_settings
 from .services.job_manager import InspectionJobManager, get_job_manager
+from .services.lime_service import LimeJobManager, get_lime_job_manager
 
 
 def get_app_settings() -> Settings:
@@ -19,3 +20,11 @@ def get_job_manager_dependency(request: Request) -> InspectionJobManager:
     if manager is not None:
         return manager
     return get_job_manager()
+
+
+def get_lime_job_manager_dependency(request: Request) -> LimeJobManager:
+    """Return the app's LIME job manager (overridable in tests)."""
+    manager = getattr(request.app.state, "lime_job_manager", None)
+    if manager is not None:
+        return manager
+    return get_lime_job_manager()

@@ -30,7 +30,7 @@ def wipe_database() -> None:
 
 def wipe_storage() -> None:
     storage = get_effective_settings().storage_path
-    for name in ("uploads", "crops", "outputs"):
+    for name in ("uploads", "crops", "outputs", "evidence", "lime"):
         shutil.rmtree(storage / name, ignore_errors=True)
         (storage / name).mkdir(parents=True, exist_ok=True)
     (storage / "runtime_settings.json").unlink(missing_ok=True)
@@ -42,7 +42,10 @@ def reset_all() -> None:
 
 
 def clear_dependency_overrides() -> None:
+    from app.dependencies import get_lime_job_manager_dependency
+
     app.dependency_overrides.pop(get_job_manager_dependency, None)
+    app.dependency_overrides.pop(get_lime_job_manager_dependency, None)
     app.dependency_overrides.pop(get_app_settings, None)
 
 

@@ -72,6 +72,34 @@ class Settings(BaseSettings):
     min_crop_height: int = Field(default=64, ge=16, le=1024)
     min_crop_sharpness: float = Field(default=15.0, ge=0.0)
 
+    # ------------------------------------------------------ Annotated video
+    # Optional explicit FFmpeg executable. When empty, the backend uses FFmpeg
+    # from PATH or the binary bundled with imageio-ffmpeg (requirements.txt).
+    ffmpeg_binary: str | None = None
+
+    # ---------------------------------------------------------------- LIME XAI
+    # On-demand local perturbation explanations. LIME is never triggered by the
+    # normal inspection pipeline and requires live Gemini (never mock mode).
+    lime_default_perturbations: int = Field(default=40, ge=2, le=200)
+    lime_min_perturbations: int = Field(default=20, ge=2, le=200)
+    lime_max_perturbations: int = Field(default=100, ge=2, le=500)
+    lime_default_superpixels: int = Field(default=8, ge=2, le=50)
+    lime_min_superpixels: int = Field(default=4, ge=2, le=50)
+    lime_max_superpixels: int = Field(default=20, ge=2, le=100)
+    lime_default_seed: int = Field(default=42, ge=0, le=2_147_483_647)
+    lime_weak_contribution_threshold: float = Field(default=0.01, ge=0.0, le=1.0)
+    lime_mask_mode: str = "mean"
+    lime_jpeg_quality: int = Field(default=95, ge=50, le=100)
+    lime_compactness: float = Field(default=10.0, ge=0.1, le=100.0)
+    lime_max_retries: int = Field(default=1, ge=0, le=5)
+    lime_max_concurrent_requests: int = Field(default=1, ge=1, le=4)
+    # Indicative readability thresholds for the plain-language explanation.
+    # These are project heuristics, not universal scientific standards.
+    lime_r2_low_threshold: float = Field(default=0.50, ge=0.0, le=1.0)
+    lime_r2_good_threshold: float = Field(default=0.75, ge=0.0, le=1.0)
+    lime_recommended_min_superpixels: int = Field(default=8, ge=2, le=100)
+    lime_recommended_max_superpixels: int = Field(default=12, ge=2, le=100)
+
     # ---------------------------------------------------------------- CORS
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
@@ -84,6 +112,28 @@ class Settings(BaseSettings):
             )
         if self.inspection_zone_x_min >= self.inspection_zone_x_max:
             raise ValueError("INSPECTION_ZONE_X_MIN must be < INSPECTION_ZONE_X_MAX")
+        if self.lime_min_perturbations > self.lime_max_perturbations:
+            raise ValueError("LIME_MIN_PERTURBATIONS must be <= LIME_MAX_PERTURBATIONS")
+        if not (self.lime_min_perturbations <= self.lime_default_perturbations <= self.lime_max_perturbations):
+            raise ValueError(
+                "LIME_DEFAULT_PERTURBATIONS must be between LIME_MIN_PERTURBATIONS and LIME_MAX_PERTURBATIONS"
+            )
+        if self.lime_min_superpixels > self.lime_max_superpixels:
+            raise ValueError("LIME_MIN_SUPERPIXELS must be <= LIME_MAX_SUPERPIXELS")
+        if not (self.lime_min_superpixels <= self.lime_default_superpixels <= self.lime_max_superpixels):
+            raise ValueError(
+                "LIME_DEFAULT_SUPERPIXELS must be between LIME_MIN_SUPERPIXELS and LIME_MAX_SUPERPIXELS"
+            )
+        if self.lime_r2_low_threshold > self.lime_r2_good_threshold:
+            raise ValueError(
+                "LIME_R2_LOW_THRESHOLD must be <= LIME_R2_GOOD_THRESHOLD"
+            )
+        if self.lime_recommended_min_superpixels > self.lime_recommended_max_superpixels:
+            raise ValueError(
+                "LIME_RECOMMENDED_MIN_SUPERPIXELS must be <= LIME_RECOMMENDED_MAX_SUPERPIXELS"
+            )
+        if self.lime_mask_mode not in {"mean", "black", "gray"}:
+            raise ValueError("LIME_MASK_MODE must be one of: mean, black, gray")
         return self
 
     # ------------------------------------------------------------ Derived paths
@@ -106,6 +156,16 @@ class Settings(BaseSettings):
     @property
     def crops_dir(self) -> Path:
         return self.storage_path / "crops"
+
+    @property
+    def evidence_dir(self) -> Path:
+        """Explainability evidence images (original / YOLO-annotated frames)."""
+        return self.storage_path / "evidence"
+
+    @property
+    def lime_dir(self) -> Path:
+        """On-demand LIME explanations, artifacts and neighborhood cache."""
+        return self.storage_path / "lime"
 
     @property
     def database_path(self) -> Path:

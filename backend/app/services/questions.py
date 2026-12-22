@@ -158,6 +158,104 @@ _QUESTION_BY_KEY: dict[str, QuestionDefinition] = {q.key: q for q in INSPECTION_
 # Human-readable labels used in explanations and reports.
 QUESTION_LABELS: dict[str, str] = {q.key: q.label for q in INSPECTION_QUESTIONS}
 
+# ---------------------------------------------------------------------------
+# Central LIME / UI criterion registry
+# ---------------------------------------------------------------------------
+# Canonical keys stay exactly those stored in ``defect_scores`` and sent to
+# Gemini, so older inspections remain readable. French labels are the ones
+# displayed in the LIME UI. Some external callers may use longer aliases; they
+# are normalised to the canonical key at the API boundary.
+CRITERION_LABELS_FR: dict[str, str] = {
+    "scratches_cracks": "Rayures et fissures",
+    "deformation": "Déformation du flacon",
+    "cap_closure": "État du bouchon et fermeture",
+    "label_damage": "État et position de l'étiquette",
+    "stains": "Taches et salissures",
+    "leakage": "Fuite visible",
+    CLARITY_QUESTION_KEY: "Qualité et visibilité de l'image",
+}
+
+
+@dataclass(frozen=True)
+class CriterionSpec:
+    """Single source of truth for one inspectable / explainable criterion."""
+
+    key: str
+    label_fr: str
+    kind: str
+    score_field: str
+    aliases: tuple[str, ...] = ()
+
+
+CRITERION_SPECS: tuple[CriterionSpec, ...] = (
+    CriterionSpec(
+        key="scratches_cracks",
+        label_fr=CRITERION_LABELS_FR["scratches_cracks"],
+        kind="defect",
+        score_field="defect_scores.scratches_cracks.probability",
+    ),
+    CriterionSpec(
+        key="deformation",
+        label_fr=CRITERION_LABELS_FR["deformation"],
+        kind="defect",
+        score_field="defect_scores.deformation.probability",
+    ),
+    CriterionSpec(
+        key="cap_closure",
+        label_fr=CRITERION_LABELS_FR["cap_closure"],
+        kind="defect",
+        score_field="defect_scores.cap_closure.probability",
+    ),
+    CriterionSpec(
+        key="label_damage",
+        label_fr=CRITERION_LABELS_FR["label_damage"],
+        kind="defect",
+        score_field="defect_scores.label_damage.probability",
+        aliases=("label_damage_position",),
+    ),
+    CriterionSpec(
+        key="stains",
+        label_fr=CRITERION_LABELS_FR["stains"],
+        kind="defect",
+        score_field="defect_scores.stains.probability",
+    ),
+    CriterionSpec(
+        key="leakage",
+        label_fr=CRITERION_LABELS_FR["leakage"],
+        kind="defect",
+        score_field="defect_scores.leakage.probability",
+        aliases=("visible_leakage",),
+    ),
+    CriterionSpec(
+        key=CLARITY_QUESTION_KEY,
+        label_fr=CRITERION_LABELS_FR[CLARITY_QUESTION_KEY],
+        kind="image_quality",
+        score_field=f"defect_scores.{CLARITY_QUESTION_KEY}.probability",
+    ),
+)
+
+CRITERION_ALIASES: dict[str, str] = {
+    alias: spec.key for spec in CRITERION_SPECS for alias in spec.aliases
+}
+_CRITERION_BY_KEY: dict[str, CriterionSpec] = {spec.key: spec for spec in CRITERION_SPECS}
+
+
+def normalize_criterion_key(value: str) -> str:
+    """Map accepted aliases to the canonical stored question key."""
+    key = str(value).strip()
+    return CRITERION_ALIASES.get(key, key)
+
+
+def criterion_spec(key: str) -> CriterionSpec | None:
+    return _CRITERION_BY_KEY.get(normalize_criterion_key(key))
+
+
+def criterion_label_fr(key: str) -> str:
+    canonical = normalize_criterion_key(key)
+    return CRITERION_LABELS_FR.get(
+        canonical, QUESTION_LABELS.get(canonical, canonical)
+    )
+
 
 def build_inspection_questions() -> dict[str, dict]:
     """Build a fresh ``questions`` mapping for ``client.decisions.create``.

@@ -77,6 +77,7 @@ def test_derived_storage_paths(tmp_path):
     assert settings.uploads_dir == tmp_path.resolve() / "uploads"
     assert settings.outputs_dir == tmp_path.resolve() / "outputs"
     assert settings.crops_dir == tmp_path.resolve() / "crops"
+    assert settings.evidence_dir == tmp_path.resolve() / "evidence"
     assert settings.sqlalchemy_database_url.startswith("sqlite:///")
     assert settings.sqlalchemy_database_url.endswith("cosmeticvision.db")
 

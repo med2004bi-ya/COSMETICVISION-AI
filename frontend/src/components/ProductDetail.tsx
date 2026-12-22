@@ -1,13 +1,14 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { assetUrl } from '../api/client';
 import type { ProductInspection } from '../api/types';
-import { formatInteger } from '../lib/format';
+import { classNames, formatInteger } from '../lib/format';
 import { CLARITY_KEY, DEFECT_KEYS, defectLabel } from '../lib/labels';
 import type { ThresholdValues } from '../lib/thresholds';
 import { MockBadge, SeverityBadge, SourceBadge, VerdictBadge } from './Badges';
 import { CropImage } from './ProductCard';
 import { ScoreBars } from './ScoreBars';
 import { Notice } from './States';
+import { XaiPanel } from './XaiPanel';
 
 function formatRatioPercent(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return '—';
@@ -39,6 +40,13 @@ export function ProductDetail({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const isOpen = product !== null;
+  const [activeTab, setActiveTab] = useState<'summary' | 'xai'>('summary');
+
+  // Switching product or closing the dialog always returns to the summary tab;
+  // the XAI tab fetches its own data lazily and starts fresh on each product.
+  useEffect(() => {
+    setActiveTab('summary');
+  }, [product?.id]);
 
   // Only re-run when the dialog opens/closes so that refreshing product data
   // while the dialog is open never leaves the page scroll locked.
@@ -92,7 +100,42 @@ export function ProductDetail({
           </div>
         </header>
 
-        <div className="modal__body">
+        <div
+          className="detail-tabs"
+          role="tablist"
+          aria-label="Sections du détail du flacon"
+        >
+          <button
+            type="button"
+            role="tab"
+            id="product-detail-tab-summary"
+            aria-selected={activeTab === 'summary'}
+            aria-controls="product-detail-panel-summary"
+            className={classNames('detail-tab', activeTab === 'summary' && 'detail-tab--active')}
+            onClick={() => setActiveTab('summary')}
+          >
+            Synthèse
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="product-detail-tab-xai"
+            aria-selected={activeTab === 'xai'}
+            aria-controls="product-detail-panel-xai"
+            className={classNames('detail-tab', activeTab === 'xai' && 'detail-tab--active')}
+            onClick={() => setActiveTab('xai')}
+          >
+            Explication XAI
+          </button>
+        </div>
+
+        {activeTab === 'summary' ? (
+          <div
+            className="modal__body"
+            role="tabpanel"
+            id="product-detail-panel-summary"
+            aria-labelledby="product-detail-tab-summary"
+          >
           <div className="detail-media">
             <div className="detail-crop">
               <CropImage
@@ -227,6 +270,15 @@ export function ProductDetail({
             </section>
           </div>
         </div>
+        ) : (
+          <div
+            role="tabpanel"
+            id="product-detail-panel-xai"
+            aria-labelledby="product-detail-tab-xai"
+          >
+            <XaiPanel key={product.id} product={product} />
+          </div>
+        )}
       </div>
     </div>
   );

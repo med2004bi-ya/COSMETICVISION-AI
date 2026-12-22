@@ -1,9 +1,12 @@
 """SQLAlchemy ORM models for CosmeticVision AI.
 
-Two entities:
+Two core entities plus one explainability entity:
 - ``InspectionBatch``: one uploaded conveyor-belt video and its aggregate stats.
 - ``ProductInspection``: one unique tracked bottle inside a batch, with its best
   crop, detection metadata, Gemini decision scores and final verdict.
+- ``ProductExplanation``: the Explainable AI (XAI) trace for one product:
+  French justification, per-criterion results, evidence image metadata,
+  structured decision rules/thresholds and model information.
 
 API keys are never stored in the database.
 """
@@ -193,9 +196,134 @@ class ProductInspection(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
 
     batch: Mapped["InspectionBatch"] = relationship(back_populates="products")
+    explanation: Mapped["ProductExplanation | None"] = relationship(
+        back_populates="product",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        uselist=False,
+    )
+    lime_explanations: Mapped[list["LimeExplanation"]] = relationship(
+        back_populates="product",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="LimeExplanation.id",
+    )
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return (
             f"<ProductInspection id={self.id} batch_id={self.batch_id} "
             f"track_id={self.track_id} verdict={self.verdict}>"
+        )
+
+
+class ProductExplanation(Base):
+    """Persisted XAI trace for exactly one inspected product (1:1).
+
+    All JSON payloads are derived deterministically from structured inspection
+    results. No API key, raw storage path or invented defect localization is
+    stored here.
+    """
+
+    __tablename__ = "product_explanations"
+    __table_args__ = (
+        UniqueConstraint("product_id", name="uq_explanation_product"),
+        CheckConstraint("length(explanation) > 0", name="ck_explanation_not_empty"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    product_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("product_inspections.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    # Deterministic French justification derived from structured results.
+    explanation: Mapped[str] = mapped_column(Text, nullable=False)
+
+    # Structured XAI payloads (JSON).
+    # - criteria_results: the 7 criteria with status, P(true), API confidence, thresholds
+    # - evidence_images: original / YOLO-annotated / crop metadata (storage-relative paths)
+    # - decision_reasons: parsed decision-engine reasons with French explanations
+    # - decision_thresholds: snapshot of the thresholds used for this decision
+    # - decision_trace: ordered image -> criteria -> scores -> rules -> verdict trace
+    # - quality_information: bbox, crop-quality metrics and frame metadata
+    # - model_information: YOLO/Gemini model metadata, mode, simulated flag, roles
+    criteria_results: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    evidence_images: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    decision_reasons: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    decision_thresholds: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    decision_trace: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    quality_information: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    model_information: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+
+    xai_created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utcnow
+    )
+    schema_version: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="1.0", server_default="1.0"
+    )
+
+    product: Mapped["ProductInspection"] = relationship(back_populates="explanation")
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<ProductExplanation id={self.id} product_id={self.product_id} "
+            f"schema_version={self.schema_version}>"
+        )
+
+
+class LimeExplanation(Base):
+    """Persisted on-demand LIME explanation for one product and one criterion.
+
+    LIME is an independent local perturbation analysis of the Gemini score: it
+    never localizes defects with certainty and never stores API keys or
+    absolute server paths. Artifacts are stored under ``storage/lime`` and
+    exposed only through strict API URLs.
+    """
+
+    __tablename__ = "lime_explanations"
+    __table_args__ = (
+        UniqueConstraint(
+            "product_id", "criterion", "cache_key", name="uq_lime_product_criterion_cache"
+        ),
+        CheckConstraint("length(criterion) > 0", name="ck_lime_criterion_not_empty"),
+        Index("ix_lime_product_criterion", "product_id", "criterion", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    product_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("product_inspections.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    criterion: Mapped[str] = mapped_column(String(64), nullable=False)
+    cache_key: Mapped[str] = mapped_column(String(128), nullable=False)
+
+    parameters: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    original_probability: Mapped[float | None] = mapped_column(Float, nullable=True)
+    reference_probability: Mapped[float] = mapped_column(Float, nullable=False)
+    local_pred_probability: Mapped[float] = mapped_column(Float, nullable=False)
+    intercept_probability: Mapped[float] = mapped_column(Float, nullable=False)
+    local_model_r2: Mapped[float] = mapped_column(Float, nullable=False)
+
+    contributions: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    top_regions: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    perturbation_summary: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    model_information: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    stability: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    artifacts: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    caveats: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+
+    schema_version: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="1.0", server_default="1.0"
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, index=True)
+
+    product: Mapped["ProductInspection"] = relationship(back_populates="lime_explanations")
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<LimeExplanation id={self.id} product_id={self.product_id} "
+            f"criterion={self.criterion!r}>"
         )

@@ -18,8 +18,10 @@ Batch lifecycle: ``PENDING`` -> ``PROCESSING`` -> ``COMPLETED`` | ``FAILED``.
 
 Storage layout (paths are stored relative to ``STORAGE_DIR`` when possible):
 
-- crops:   ``crops/batch_<id>/track_<track_id>.jpg``
-- video:   ``outputs/batch_<id>/annotated.mp4``
+- crops:    ``crops/batch_<id>/track_<track_id>.jpg``
+- evidence: ``evidence/batch_<id>/track_<track_id>_original.jpg`` and
+            ``track_<track_id>_annotated.jpg`` (XAI visual evidence)
+- video:    ``outputs/batch_<id>/annotated.mp4``
 """
 
 from __future__ import annotations
@@ -53,6 +55,7 @@ from .decision_engine import (
 )
 from .gemini_decision import GeminiDecisionError, GeminiDecisionService
 from .video_analyzer import FinalizedTrack, VideoAnalysisError, VideoAnalyzer
+from .xai_service import XaiService
 
 logger = logging.getLogger(__name__)
 
@@ -181,6 +184,7 @@ class InspectionPipeline:
         )
         self._session_factory = session_factory or SessionLocal
         self._thresholds = thresholds or DecisionThresholds.from_settings(self._settings)
+        self._xai = XaiService(self._settings)
 
     # ------------------------------------------------------------- properties
     @property
@@ -288,6 +292,7 @@ class InspectionPipeline:
             crop_dir, annotated_path = self._batch_output_paths(batch_id)
             if allow_reprocess:
                 shutil.rmtree(crop_dir, ignore_errors=True)
+                self._xai.cleanup_batch_evidence(batch_id)
                 try:
                     annotated_path.unlink()
                 except FileNotFoundError:
@@ -363,6 +368,23 @@ class InspectionPipeline:
                     product, summary = self._inspect_track(batch_id, track, analysis.fps)
                     db.add(product)
                     db.flush()
+                    try:
+                        self._xai.record_for_product(
+                            db,
+                            product,
+                            source_video_path=source,
+                            frame_width=int(analysis.width),
+                            frame_height=int(analysis.height),
+                            fps=float(analysis.fps),
+                            best_crop=track.best_crop,
+                            thresholds=self._thresholds,
+                        )
+                    except Exception:  # noqa: BLE001 - XAI must never break inspection
+                        logger.exception(
+                            "XAI trace unavailable: batch_id=%s track_id=%s",
+                            batch_id,
+                            product.track_id,
+                        )
 
                     counts[product.verdict] += 1
                     batch.inspected_products = len(summaries) + 1

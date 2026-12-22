@@ -377,6 +377,29 @@ def _retry_after_seconds(exc: Exception) -> float | None:
     return None
 
 
+def build_decision_request_kwargs(
+    settings: Settings, image_b64: str, mime_type: str
+) -> dict[str, Any]:
+    """Build the exact Decisions API request used by normal inspection.
+
+    LIME perturbed images reuse this helper so the model, shared context,
+    questions and image resolution stay identical to normal inspection.
+    """
+    return {
+        "model": settings.gemini_model,
+        "input": [
+            {"type": "text", "text": CROP_CONTEXT_TEXT},
+            {
+                "type": "image",
+                "data": image_b64,
+                "mime_type": mime_type,
+                "resolution": IMAGE_RESOLUTION,
+            },
+        ],
+        "questions": build_inspection_questions(),
+    }
+
+
 # ---------------------------------------------------------------------------
 # Service
 # ---------------------------------------------------------------------------
@@ -433,20 +456,9 @@ class GeminiDecisionService:
 
         image_bytes, mime_type = self._load_crop(crop_path)
         image_b64 = base64.b64encode(image_bytes).decode("ascii")
-
-        request_kwargs: dict[str, Any] = {
-            "model": self._settings.gemini_model,
-            "input": [
-                {"type": "text", "text": CROP_CONTEXT_TEXT},
-                {
-                    "type": "image",
-                    "data": image_b64,
-                    "mime_type": mime_type,
-                    "resolution": IMAGE_RESOLUTION,
-                },
-            ],
-            "questions": build_inspection_questions(),
-        }
+        request_kwargs = build_decision_request_kwargs(
+            self._settings, image_b64, mime_type
+        )
 
         client = self._get_client()
         logger.info(
@@ -483,6 +495,90 @@ class GeminiDecisionService:
             latency_ms,
             (usage or {}).get("total_input_tokens"),
             (usage or {}).get("total_output_tokens"),
+        )
+        return GeminiInspectionResult(
+            scores=scores,
+            is_mock=False,
+            mode="live",
+            model=self._settings.gemini_model,
+            api_version=self._settings.gemini_api_version,
+            latency_ms=latency_ms,
+            attempts=attempts,
+            usage=usage,
+            raw=raw,
+        )
+
+    def evaluate_image_bytes(
+        self,
+        image_bytes: bytes,
+        mime_type: str = "image/jpeg",
+        *,
+        label: str = "lime",
+        max_retries: int | None = None,
+    ) -> GeminiInspectionResult:
+        """Evaluate arbitrary image bytes with the exact normal inspection wording.
+
+        Used only by the on-demand LIME explainer. Unlike ``analyze_crop`` this
+        method never simulates a result: mock/unconfigured modes raise an
+        explicit error so an explanation can never be fitted to fake scores.
+        """
+        if self._settings.gemini_mock_mode:
+            raise GeminiNotConfiguredError(
+                "lime_requires_live_gemini: LIME needs real Gemini scores and is "
+                "disabled while GEMINI_MOCK_MODE=true.",
+                code="lime_requires_live_gemini",
+            )
+        if not self._settings.gemini_api_key_configured:
+            raise GeminiNotConfiguredError(
+                "lime_requires_live_gemini: GEMINI_API_KEY is not configured on the backend.",
+                code="lime_requires_live_gemini",
+            )
+        if not image_bytes:
+            raise GeminiDecisionError(
+                "image_unavailable: the perturbed image is empty.",
+                code="image_unavailable",
+            )
+
+        image_b64 = base64.b64encode(image_bytes).decode("ascii")
+        request_kwargs = build_decision_request_kwargs(
+            self._settings, image_b64, mime_type
+        )
+        client = self._get_client()
+        logger.info(
+            "Gemini LIME evaluation request: label=%s model=%s image_bytes=%d questions=%d",
+            label,
+            self._settings.gemini_model,
+            len(image_bytes),
+            len(ALL_QUESTION_KEYS),
+        )
+        response, attempts, latency_ms = self._call_with_retries(
+            client,
+            request_kwargs,
+            track_id=None,
+            max_retries=max_retries,
+            log_label=f"LIME {label}",
+        )
+        scores = self._parse_response(response)
+        usage = _summarize_usage(getattr(response, "usage", None))
+        raw: dict[str, Any] = {
+            "simulated": False,
+            "mock": False,
+            "mode": "live",
+            "model": self._settings.gemini_model,
+            "api_version": self._settings.gemini_api_version,
+            "answers": {
+                key: {"type": "noul", "noul": score.probability, "confidence": score.confidence}
+                for key, score in scores.items()
+            },
+            "usage": usage,
+            "latency_ms": latency_ms,
+            "attempts": attempts,
+        }
+        logger.info(
+            "Gemini LIME evaluation ok: label=%s attempts=%d latency_ms=%d",
+            label,
+            attempts,
+            latency_ms,
         )
         return GeminiInspectionResult(
             scores=scores,
@@ -617,13 +713,24 @@ class GeminiDecisionService:
         return float(min(delay, self._settings.gemini_max_backoff_seconds))
 
     def _call_with_retries(
-        self, client: Any, request_kwargs: dict[str, Any], *, track_id: int | None
+        self,
+        client: Any,
+        request_kwargs: dict[str, Any],
+        *,
+        track_id: int | None,
+        max_retries: int | None = None,
+        log_label: str = "Gemini decision",
     ) -> tuple[Any, int, int]:
         """Perform one Decisions API call with bounded retries.
 
         Returns ``(response, attempts_used, latency_ms_of_successful_call)``.
         """
-        max_attempts = 1 + self._settings.gemini_max_retries
+        retries = (
+            self._settings.gemini_max_retries
+            if max_retries is None
+            else max(0, int(max_retries))
+        )
+        max_attempts = 1 + retries
         last_error: GeminiDecisionError | None = None
 
         for attempt_index in range(max_attempts):
@@ -643,13 +750,14 @@ class GeminiDecisionService:
             if caught is None:
                 return response, attempt_index + 1, latency_ms
 
-            error = self._classify_exception(caught)
+            error = self._classify_exception(caught, max_retries=retries)
             error.attempts = attempt_index + 1
             last_error = error
 
             if not error.retryable or attempt_index >= max_attempts - 1:
                 logger.warning(
-                    "Gemini decision failed: track_id=%s code=%s attempts=%d status=%s message=%s",
+                    "%s failed: track_id=%s code=%s attempts=%d status=%s message=%s",
+                    log_label,
                     track_id,
                     error.code,
                     error.attempts,
@@ -664,8 +772,9 @@ class GeminiDecisionService:
                 delay = max(delay, float(retry_after))
                 delay = min(delay, self._settings.gemini_max_backoff_seconds)
             logger.warning(
-                "Gemini decision retry: track_id=%s code=%s attempt=%d/%d status=%s "
+                "%s retry: track_id=%s code=%s attempt=%d/%d status=%s "
                 "waiting=%.2fs message=%s",
+                log_label,
                 track_id,
                 error.code,
                 attempt_index + 1,
@@ -679,7 +788,9 @@ class GeminiDecisionService:
         # Loop always returns or raises; this is only a safety net.
         raise last_error or GeminiDecisionError("Gemini decision failed.", code="gemini_error")
 
-    def _classify_exception(self, exc: Exception) -> GeminiDecisionError:
+    def _classify_exception(
+        self, exc: Exception, *, max_retries: int | None = None
+    ) -> GeminiDecisionError:
         """Map an SDK / transport exception to a typed, sanitised service error."""
         if isinstance(exc, GeminiDecisionError):
             return exc
@@ -712,8 +823,13 @@ class GeminiDecisionService:
 
         # HTTP 429: quota / rate limit exceeded.
         if status_code == 429 or info["reason"] == "RATE_LIMIT_EXCEEDED":
+            retries = (
+                self._settings.gemini_max_retries
+                if max_retries is None
+                else max(0, int(max_retries))
+            )
             error = GeminiQuotaExceededError(
-                f"Gemini API quota or rate limit exceeded (HTTP 429) after {self._settings.gemini_max_retries} "
+                f"Gemini API quota or rate limit exceeded (HTTP 429) after {retries} "
                 f"retries. Wait for the quota to reset or reduce the number of bottles per batch. Details: {message}",
                 status_code=429,
             )

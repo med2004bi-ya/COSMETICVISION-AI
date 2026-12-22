@@ -24,10 +24,15 @@ google-genai>=3.2
 ultralytics>=8.2
 opencv-python>=4.9
 numpy>=1.26
+# On-demand LIME explanations (superpixels, local surrogate, PNG artifacts).
+lime>=0.2.0.1
+scikit-image>=0.24
+Pillow>=10.1
 # Required by the Ultralytics ByteTrack tracker (associated with each track id).
 lap>=0.5.12
-# Optional: H.264 encoding for scripts/generate_sample_video.py (falls back to OpenCV mp4v).
-# imageio-ffmpeg>=0.5
+# Bundled FFmpeg binary used to convert annotated videos to browser-compatible
+# H.264 / yuv420p MP4 (also used by scripts/generate_sample_video.py).
+imageio-ffmpeg>=0.5
 
 # --- Tests ---
 pytest>=8.0

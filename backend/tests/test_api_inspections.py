@@ -397,16 +397,41 @@ def test_video_endpoint_serves_annotated_video_only_when_completed(client):
     _, settings, _ = install_manager(FakeAnalyzer([TrackSpec(1)]))
     batch_id = upload_video(client).json()["id"]
 
+    payload = b"fake-annotated-mp4-bytes"
     response = client.get(f"/api/inspections/{batch_id}/video")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("video/mp4")
+    assert response.headers["accept-ranges"] == "bytes"
+    assert response.headers["cache-control"] == "no-cache"
     disposition = response.headers["content-disposition"]
     assert "inline" in disposition
     assert f"batch_{batch_id:04d}_annotated.mp4" in disposition
-    assert response.content == b"fake-annotated-mp4-bytes"
+    assert response.content == payload
+
+    # HTTP Range (used by browsers to seek inside the video).
+    ranged = client.get(
+        f"/api/inspections/{batch_id}/video", headers={"Range": "bytes=0-3"}
+    )
+    assert ranged.status_code == 206
+    assert ranged.headers["content-type"].startswith("video/mp4")
+    assert ranged.headers["accept-ranges"] == "bytes"
+    assert ranged.headers["content-range"] == f"bytes 0-3/{len(payload)}"
+    assert ranged.content == payload[:4]
+
+    # Malformed / unsatisfiable range is rejected by the file response.
+    unsatisfiable = client.get(
+        f"/api/inspections/{batch_id}/video", headers={"Range": "bytes=999-1000"}
+    )
+    assert unsatisfiable.status_code == 416
+
+    # Completed batch whose annotated file is empty -> 404 (never serve a partial file).
+    annotated = settings.storage_path / "outputs" / f"batch_{batch_id:04d}" / "annotated.mp4"
+    annotated.write_bytes(b"")
+    empty = client.get(f"/api/inspections/{batch_id}/video")
+    assert empty.status_code == 404
+    assert empty.json()["error"]["code"] == "video_not_available"
 
     # Completed batch whose annotated file vanished -> 404.
-    annotated = settings.storage_path / "outputs" / f"batch_{batch_id:04d}" / "annotated.mp4"
     annotated.unlink()
     missing = client.get(f"/api/inspections/{batch_id}/video")
     assert missing.status_code == 404

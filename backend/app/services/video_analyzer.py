@@ -37,6 +37,7 @@ from .best_crop import (
     CropCandidateSummary,
 )
 from .bottle_tracker import Detection, YoloBottleTracker
+from .video_transcoder import FFmpegError, find_ffmpeg, transcode_to_h264
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +46,18 @@ FINALIZATION_INSPECTION_ZONE = "inspection_zone_passed"
 FINALIZATION_MISSING_FRAMES = "missing_frames"
 FINALIZATION_VIDEO_END = "video_end"
 
-#: FourCC used for the annotated MP4 (OpenCV built-in MPEG-4 Part 2 encoder).
+#: FourCC used by OpenCV for the temporary intermediate file. ``mp4v`` is not
+#: decoded by Chrome/Edge/Firefox; FFmpeg converts it to H.264 MP4 (see
+#: ``video_transcoder.py``) before the annotated video is published.
 ANNOTATED_VIDEO_FOURCC = "mp4v"
+
+#: Codec of the final annotated MP4 served to the browser.
+ANNOTATED_VIDEO_CODEC = "h264"
+
+
+def intermediate_annotated_path(final_path: Path) -> Path:
+    """Path of the temporary OpenCV output next to the final annotated video."""
+    return final_path.with_name(f"{final_path.stem}.raw{final_path.suffix or '.mp4'}")
 
 #: JPEG quality for saved best-crop images.
 CROP_JPEG_QUALITY = 95
@@ -224,7 +235,11 @@ class VideoAnalyzer:
     ) -> VideoAnalysisResult:
         """Analyze ``video_path`` and return finalized tracks + best crops.
 
-        - ``annotated_output_path``: when given, an annotated MP4 is written.
+        - ``annotated_output_path``: when given, an annotated H.264 MP4 is
+          written (OpenCV writes a temporary mp4v file, then FFmpeg converts it
+          to H.264 / yuv420p / +faststart). If FFmpeg is unavailable or the
+          conversion fails, a ``VideoAnalysisError`` is raised and no final
+          video is published.
         - ``crop_output_dir``: when given, each finalized bottle's best crop is
           saved as ``track_<id>.jpg`` (tracks without acceptable crop -> None).
         - ``progress_callback(processed_frames, total_frames)``: called after
@@ -238,11 +253,15 @@ class VideoAnalyzer:
         source = source.resolve()
 
         annotated_path: Path | None = None
+        intermediate_path: Path | None = None
         if annotated_output_path is not None:
             annotated_path = Path(annotated_output_path)
             if not annotated_path.is_absolute():
                 annotated_path = annotated_path.resolve()
             annotated_path.parent.mkdir(parents=True, exist_ok=True)
+            intermediate_path = intermediate_annotated_path(annotated_path)
+            # Remove a stale intermediate left by a crashed previous run.
+            intermediate_path.unlink(missing_ok=True)
 
         crops_dir: Path | None = None
         if crop_output_dir is not None:
@@ -260,6 +279,7 @@ class VideoAnalyzer:
             )
 
         writer: _AnnotatedVideoWriter | None = None
+        completed = False
         try:
             fps_raw = float(capture.get(cv2.CAP_PROP_FPS) or 0.0)
             fps = fps_raw if math.isfinite(fps_raw) and 0.0 < fps_raw <= 1000.0 else 25.0
@@ -275,9 +295,9 @@ class VideoAnalyzer:
                 )
             height, width = frame.shape[:2]
 
-            if annotated_path is not None:
+            if annotated_path is not None and intermediate_path is not None:
                 writer = _AnnotatedVideoWriter(
-                    annotated_path, fps=fps, width=width, height=height
+                    intermediate_path, fps=fps, width=width, height=height
                 )
 
             # Start every video with a clean ByteTrack state.
@@ -447,22 +467,57 @@ class VideoAnalyzer:
                     1 for track in finalized if track.best_crop is None
                 ),
             )
-            logger.info(
-                "Video analyzed: file=%s frames=%d fps=%.2f detections=%d tracks=%d "
-                "finalized=%s without_crop=%d",
-                source.name,
-                processed_frames,
-                fps,
-                detections_total,
-                result.unique_tracks,
-                result.finalization_counts,
-                result.tracks_without_acceptable_crop,
-            )
-            return result
+            completed = True
         finally:
             if writer is not None:
                 writer.release()
             capture.release()
+            if intermediate_path is not None and not completed:
+                intermediate_path.unlink(missing_ok=True)
+
+        if annotated_path is not None and intermediate_path is not None:
+            ffmpeg = find_ffmpeg(self._settings.ffmpeg_binary)
+            if ffmpeg is None:
+                intermediate_path.unlink(missing_ok=True)
+                raise VideoAnalysisError(
+                    "FFmpeg is not available: install it or the imageio-ffmpeg package.",
+                    code="ffmpeg_unavailable",
+                )
+            try:
+                info = transcode_to_h264(
+                    intermediate_path,
+                    annotated_path,
+                    ffmpeg=ffmpeg,
+                )
+            except FFmpegError as exc:
+                raise VideoAnalysisError(
+                    f"Annotated video conversion failed: {exc.message}",
+                    code=exc.code,
+                ) from exc
+            finally:
+                intermediate_path.unlink(missing_ok=True)
+            logger.info(
+                "Annotated video converted: file=%s codec=%s pix_fmt=%s "
+                "duration=%.2fs size=%d",
+                annotated_path.name,
+                info.codec,
+                info.pix_fmt,
+                info.duration_seconds,
+                info.size_bytes,
+            )
+
+        logger.info(
+            "Video analyzed: file=%s frames=%d fps=%.2f detections=%d tracks=%d "
+            "finalized=%s without_crop=%d",
+            source.name,
+            processed_frames,
+            fps,
+            detections_total,
+            result.unique_tracks,
+            result.finalization_counts,
+            result.tracks_without_acceptable_crop,
+        )
+        return result
 
     # --------------------------------------------------------------- internals
     @staticmethod

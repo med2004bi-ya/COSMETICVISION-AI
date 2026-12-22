@@ -182,6 +182,12 @@ export function InspectionPage({ batchId }: { batchId: number }) {
     [products, selectedId],
   );
 
+  const videoUrl = assetUrl(view?.video_url ?? null);
+
+  useEffect(() => {
+    setVideoFailed(false);
+  }, [videoUrl]);
+
   if (loading && !view) {
     return (
       <div className="page-stack">
@@ -209,7 +215,6 @@ export function InspectionPage({ batchId }: { batchId: number }) {
   const failed = view.status === 'FAILED';
   const duration = batchDurationSeconds(view);
   const progressTone = failed ? 'danger' : completed ? 'success' : 'info';
-  const videoUrl = assetUrl(view.video_url);
   const csvUrl = assetUrl(view.report_csv_url);
   const jsonUrl = assetUrl(view.report_json_url);
 
@@ -341,17 +346,25 @@ export function InspectionPage({ batchId }: { batchId: number }) {
           <div className="card__head">
             <h2>Vidéo annotée</h2>
             {videoUrl ? (
-              <a className="btn btn--small btn--ghost" href={videoUrl} target="_blank" rel="noreferrer">
-                Ouvrir dans un nouvel onglet
-              </a>
+              <div className="card__head-actions">
+                <a className="btn btn--small btn--ghost" href={videoUrl} target="_blank" rel="noreferrer">
+                  Ouvrir dans un nouvel onglet
+                </a>
+                <a
+                  className="btn btn--small btn--ghost"
+                  href={videoUrl}
+                  download={`batch_${String(view.id).padStart(4, '0')}_annotated.mp4`}
+                >
+                  Télécharger
+                </a>
+              </div>
             ) : null}
           </div>
           {videoUrl ? (
             videoFailed ? (
               <Notice tone="warning" title="Lecture intégrée indisponible dans ce navigateur">
-                La vidéo annotée est encodée en MP4 avec le codec mp4v, que ce navigateur ne sait
-                pas décoder. Le fichier reste disponible&nbsp;: ouvrez-le dans un lecteur vidéo
-                compatible (VLC, lecteur système).
+                La vidéo annotée n’a pas pu être lue dans ce navigateur. Elle reste disponible
+                dans un nouvel onglet ou en téléchargement.
                 <a
                   className="btn btn--small btn--primary"
                   href={videoUrl}
@@ -374,9 +387,9 @@ export function InspectionPage({ batchId }: { batchId: number }) {
                   Votre navigateur ne prend pas en charge la lecture vidéo.
                 </video>
                 <p className="muted small">
-                  La vidéo annotée est encodée en MP4 (codec mp4v) et affiche la zone d’inspection,
-                  les boîtes de suivi des flacons et les compteurs. La lecture intégrée dépend du
-                  navigateur&nbsp;; le fichier reste téléchargeable.
+                  Vidéo annotée MP4 (H.264)&nbsp;: zone d’inspection, boîtes de suivi des flacons et
+                  compteurs. Utilisez les contrôles du lecteur pour lire ou vous déplacer dans la
+                  timeline&nbsp;; le fichier reste téléchargeable.
                 </p>
               </>
             )

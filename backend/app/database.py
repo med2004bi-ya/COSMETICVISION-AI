@@ -68,8 +68,15 @@ SessionLocal = sessionmaker(
 
 
 def ensure_storage_dirs() -> None:
-    """Create runtime storage directories (uploads, outputs, crops)."""
-    for directory in (settings.storage_path, settings.uploads_dir, settings.outputs_dir, settings.crops_dir):
+    """Create runtime storage directories (uploads, outputs, crops, evidence)."""
+    for directory in (
+        settings.storage_path,
+        settings.uploads_dir,
+        settings.outputs_dir,
+        settings.crops_dir,
+        settings.evidence_dir,
+        settings.lime_dir,
+    ):
         directory.mkdir(parents=True, exist_ok=True)
 
 

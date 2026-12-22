@@ -15,8 +15,10 @@ import numpy as np
 import pytest
 
 from app.config import Settings
+from app.services import video_analyzer as video_analyzer_module
 from app.services.best_crop import CropCandidate, CropQuality, MAX_RETAINED_CANDIDATES
 from app.services.bottle_tracker import Detection
+from app.services.video_transcoder import probe_video
 from app.services.video_analyzer import (
     FINALIZATION_INSPECTION_ZONE,
     FINALIZATION_MISSING_FRAMES,
@@ -213,6 +215,32 @@ def test_zone_pass_finalizes_track_once_with_best_crop_and_annotated_video(
     assert capture.get(cv2.CAP_PROP_FRAME_HEIGHT) == FRAME_HEIGHT
     assert capture.get(cv2.CAP_PROP_FPS) == pytest.approx(FPS)
     capture.release()
+
+    # The final file is a browser-compatible H.264 / yuv420p MP4 with faststart.
+    info = probe_video(annotated_path)
+    assert info.codec == "h264"
+    assert info.pix_fmt == "yuv420p"
+    assert info.duration_seconds == pytest.approx(1.2, abs=0.1)
+    assert info.is_browser_compatible is True
+    data = annotated_path.read_bytes()
+    assert 0 <= data.find(b"moov") < data.find(b"mdat")
+    # The temporary OpenCV mp4v intermediate has been removed.
+    assert not (tmp_path / "annotated.raw.mp4").exists()
+
+
+def test_missing_ffmpeg_fails_instead_of_publishing_mp4v(sample_video, tmp_path, monkeypatch):
+    annotated_path = tmp_path / "annotated.mp4"
+    analyzer = VideoAnalyzer(make_settings(), tracker=FakeTracker({}))
+    monkeypatch.setattr(video_analyzer_module, "find_ffmpeg", lambda *args, **kwargs: None)
+
+    with pytest.raises(VideoAnalysisError) as excinfo:
+        analyzer.analyze_video(sample_video(4), annotated_output_path=annotated_path)
+
+    assert excinfo.value.code == "ffmpeg_unavailable"
+    assert "FFmpeg" in excinfo.value.message
+    # Neither the final file nor the intermediate mp4v file is left behind.
+    assert not annotated_path.exists()
+    assert not (tmp_path / "annotated.raw.mp4").exists()
 
 
 def test_track_is_finalized_on_missing_frames_and_ignored_if_it_reappears(

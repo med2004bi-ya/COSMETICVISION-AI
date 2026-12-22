@@ -17,7 +17,7 @@ import pytest
 
 from app.config import Settings
 from app.database import SessionLocal, init_db
-from app.models import InspectionBatch, ProductInspection
+from app.models import InspectionBatch, ProductExplanation, ProductInspection
 from app.services.best_crop import CropCandidateSummary, CropQuality
 from app.services.gemini_decision import (
     GeminiInspectionResult,
@@ -81,6 +81,20 @@ def create_video_file(storage_dir: Path, name: str = "input.mp4") -> Path:
     path = storage_dir / "uploads" / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"fake video bytes")
+    return path
+
+
+def create_real_video_file(storage_dir: Path, name: str = "real_input.mp4") -> Path:
+    path = storage_dir / "uploads" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    writer = cv2.VideoWriter(
+        str(path), cv2.VideoWriter_fourcc(*"mp4v"), FPS, (FRAME_WIDTH, FRAME_HEIGHT)
+    )
+    assert writer.isOpened()
+    for _ in range(12):
+        frame = np.full((FRAME_HEIGHT, FRAME_WIDTH, 3), 110, dtype=np.uint8)
+        writer.write(frame)
+    writer.release()
     return path
 
 
@@ -400,8 +414,17 @@ def test_process_batch_persists_products_counts_and_outputs(tmp_path):
             .order_by(ProductInspection.track_id)
             .all()
         )
+        explanations = {
+            explanation.product_id: explanation
+            for explanation in db.query(ProductExplanation)
+            .filter(
+                ProductExplanation.product_id.in_([product.id for product in products])
+            )
+            .all()
+        }
 
     assert [product.track_id for product in products] == [1, 2, 3, 4]
+    assert len(explanations) == 4
     first, second, third, fourth = products
 
     # CONFORME product.
@@ -452,6 +475,46 @@ def test_process_batch_persists_products_counts_and_outputs(tmp_path):
     assert result.to_dict()["products"][1]["verdict"] == "NON_CONFORME"
     assert json.loads(json.dumps(result.to_dict()))["status"] == "COMPLETED"
 
+    # XAI traces are recorded for every product, including fallback products.
+    first_explanation = explanations[first.id]
+    assert "Verdict CONFORME" in first_explanation.explanation
+    assert len(first_explanation.criteria_results) == 7
+    assert all(item["available"] for item in first_explanation.criteria_results)
+    assert [step["key"] for step in first_explanation.decision_trace["steps"]] == [
+        "image",
+        "criteria",
+        "scores",
+        "decision_rules",
+        "final_verdict",
+        "justification",
+    ]
+    assert first_explanation.decision_thresholds["defect_non_conforme"] == 0.75
+    assert first_explanation.model_information["decision_source"] == "gemini"
+    assert first_explanation.model_information["yolo_model"] == "yolov8n.pt"
+    assert first_explanation.evidence_images["crop"]["available"] is True
+    assert first_explanation.evidence_images["crop"]["path"] == first.crop_path
+    assert first_explanation.evidence_images["crop"]["sent_to_gemini_api"] is True
+    # The fake source file is not a decodable video: evidence is honestly unavailable.
+    assert first_explanation.evidence_images["original"]["available"] is False
+    assert first_explanation.evidence_images["annotated"]["available"] is False
+
+    second_explanation = explanations[second.id]
+    assert "Verdict NON_CONFORME" in second_explanation.explanation
+    assert second_explanation.decision_reasons[0]["code"] == "defect_above_non_conforme"
+
+    third_explanation = explanations[third.id]
+    assert "Verdict A_VERIFIER" in third_explanation.explanation
+    assert third_explanation.decision_reasons[0]["code"] == "clarity_insufficient"
+
+    fourth_explanation = explanations[fourth.id]
+    assert fourth_explanation.model_information["decision_source"] == "fallback"
+    assert all(
+        item["result"] == "non_evalue" for item in fourth_explanation.criteria_results
+    )
+    assert "Aucun crop acceptable" in fourth_explanation.explanation
+    assert fourth_explanation.evidence_images["crop"]["available"] is False
+    assert fourth_explanation.evidence_images["crop"]["reason"] == "no_acceptable_crop"
+
 
 def test_mock_mode_uses_simulated_decisions_and_labels_products(tmp_path):
     analyzer = FakeAnalyzer([TrackSpec(1)], total_frames=6)
@@ -475,6 +538,11 @@ def test_mock_mode_uses_simulated_decisions_and_labels_products(tmp_path):
             .filter(ProductInspection.batch_id == batch_id)
             .one()
         )
+        explanation = (
+            db.query(ProductExplanation)
+            .filter(ProductExplanation.product_id == product.id)
+            .one()
+        )
 
     assert batch.is_mock is True
     assert product.is_mock is True
@@ -484,6 +552,10 @@ def test_mock_mode_uses_simulated_decisions_and_labels_products(tmp_path):
     assert product.gemini_response["decision"]["verdict"] == product.verdict
     assert set(product.defect_scores) == set(ALL_QUESTION_KEYS)
     assert product.verdict in {"CONFORME", "NON_CONFORME", "A_VERIFIER"}
+    assert "SIMULÉ" in explanation.explanation
+    assert explanation.model_information["decision_source"] == "simulated"
+    assert explanation.model_information["is_mock"] is True
+    assert explanation.evidence_images["crop"]["sent_to_gemini_api"] is False
 
 
 def test_missing_crop_file_falls_back_without_calling_gemini(tmp_path):
@@ -615,6 +687,28 @@ def test_analyzer_failure_marks_batch_failed_and_raises(tmp_path):
     assert products == []
 
 
+def test_ffmpeg_unavailable_marks_batch_failed_without_annotated_video(tmp_path):
+    analyzer = FakeAnalyzer(
+        [],
+        error=VideoAnalysisError(
+            "FFmpeg is not available: install it or the imageio-ffmpeg package.",
+            code="ffmpeg_unavailable",
+        ),
+    )
+    pipeline = make_pipeline(tmp_path, analyzer)
+    batch_id = pipeline.create_batch(create_video_file(tmp_path), "clip.mp4")
+
+    with pytest.raises(InspectionPipelineError) as excinfo:
+        pipeline.process_batch(batch_id)
+
+    assert excinfo.value.code == "ffmpeg_unavailable"
+    with SessionLocal() as db:
+        batch = db.get(InspectionBatch, batch_id)
+    assert batch.status == "FAILED"
+    assert batch.annotated_video_path is None
+    assert batch.error_message.startswith("ffmpeg_unavailable:")
+
+
 def test_unknown_batch_raises_batch_not_found(tmp_path):
     pipeline = make_pipeline(tmp_path, FakeAnalyzer([]))
     with pytest.raises(InspectionPipelineError) as excinfo:
@@ -630,6 +724,9 @@ def test_processed_batch_requires_allow_reprocess(tmp_path):
 
     first = pipeline.process_batch(batch_id)
     assert first.inspected_products == 1
+    stale_evidence = tmp_path / "evidence" / f"batch_{batch_id:04d}" / "stale.jpg"
+    stale_evidence.parent.mkdir(parents=True, exist_ok=True)
+    stale_evidence.write_bytes(b"old evidence")
 
     with pytest.raises(InspectionPipelineError) as excinfo:
         pipeline.process_batch(batch_id)
@@ -640,6 +737,7 @@ def test_processed_batch_requires_allow_reprocess(tmp_path):
     assert second.inspected_products == 1
     assert second.status == "COMPLETED"
     assert len(decisions.calls) == 2
+    assert not stale_evidence.exists()
 
     with SessionLocal() as db:
         products = (
@@ -648,7 +746,10 @@ def test_processed_batch_requires_allow_reprocess(tmp_path):
             .all()
         )
         batch = db.get(InspectionBatch, batch_id)
+        explanations = db.query(ProductExplanation).all()
     assert len(products) == 1
+    assert len(explanations) == 1
+    assert explanations[0].product_id == products[0].id
     assert batch.inspected_products == 1
     assert batch.conforming_count == 1
 
@@ -694,3 +795,67 @@ def test_unknown_total_frames_falls_back_to_processed_count(tmp_path):
         batch = db.get(InspectionBatch, batch_id)
     assert batch.total_frames == 7
     assert batch.processed_frames == 7
+
+
+# ---------------------------------------------------------------------------
+# XAI evidence / non-blocking hook
+# ---------------------------------------------------------------------------
+def test_pipeline_captures_original_and_yolo_annotated_evidence_frames(tmp_path):
+    video = create_real_video_file(tmp_path)
+    analyzer = FakeAnalyzer([TrackSpec(1, frame_number=5)], total_frames=12)
+    decisions = FakeDecisionService({1: make_gemini_result()})
+    pipeline = make_pipeline(tmp_path, analyzer, decisions)
+    batch_id = pipeline.create_batch(video, "real_input.mp4")
+
+    result = pipeline.process_batch(batch_id)
+    assert result.status == "COMPLETED"
+
+    with SessionLocal() as db:
+        product = (
+            db.query(ProductInspection)
+            .filter(ProductInspection.batch_id == batch_id)
+            .one()
+        )
+        explanation = (
+            db.query(ProductExplanation)
+            .filter(ProductExplanation.product_id == product.id)
+            .one()
+        )
+
+    evidence = explanation.evidence_images
+    assert evidence["original"]["available"] is True
+    assert evidence["annotated"]["available"] is True
+    assert evidence["crop"]["available"] is True
+    original_path = tmp_path / evidence["original"]["path"]
+    annotated_path = tmp_path / evidence["annotated"]["path"]
+    assert original_path.is_file()
+    assert annotated_path.is_file()
+    assert original_path.parent == tmp_path / "evidence" / f"batch_{batch_id:04d}"
+    original = cv2.imread(str(original_path))
+    annotated = cv2.imread(str(annotated_path))
+    assert original is not None and original.shape == (FRAME_HEIGHT, FRAME_WIDTH, 3)
+    assert annotated is not None and annotated.shape == (FRAME_HEIGHT, FRAME_WIDTH, 3)
+    assert not (original == annotated).all()
+    assert evidence["annotated"]["bbox"] == {"x1": 10, "y1": 10, "x2": 50, "y2": 100}
+    assert "pas le défaut" in evidence["annotated"]["note"]
+    assert explanation.quality_information["crop_quality"]["quality_score"] == 0.9
+    assert str(tmp_path) not in json.dumps(evidence)
+
+
+def test_xai_failure_does_not_fail_inspection_batch(tmp_path, monkeypatch):
+    analyzer = FakeAnalyzer([TrackSpec(1)], total_frames=6)
+    decisions = FakeDecisionService({1: make_gemini_result()})
+    pipeline = make_pipeline(tmp_path, analyzer, decisions)
+
+    def broken_record(*args, **kwargs):
+        raise RuntimeError("simulated XAI failure")
+
+    monkeypatch.setattr(pipeline._xai, "record_for_product", broken_record)
+    batch_id = pipeline.create_batch(create_video_file(tmp_path), "clip.mp4")
+
+    result = pipeline.process_batch(batch_id)
+    assert result.status == "COMPLETED"
+    assert result.inspected_products == 1
+    with SessionLocal() as db:
+        assert db.query(ProductInspection).filter_by(batch_id=batch_id).count() == 1
+        assert db.query(ProductExplanation).count() == 0

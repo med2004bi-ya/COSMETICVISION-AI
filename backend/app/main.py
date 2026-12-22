@@ -15,13 +15,17 @@ from .config import get_settings
 from .database import init_db
 from .errors import APIError
 from .logging_config import setup_logging
-from .routers import health, history, inspections
+from .routers import health, history, inspections, lime, xai
 from .routers import settings as settings_router
 from .schemas import RootResponse
 from .services.job_manager import (
     get_job_manager,
     mark_interrupted_batches,
     shutdown_job_manager,
+)
+from .services.lime_service import (
+    get_lime_job_manager,
+    shutdown_lime_job_manager,
 )
 
 settings = get_settings()
@@ -71,7 +75,10 @@ async def lifespan(app: FastAPI):
     except Exception:  # pragma: no cover - defensive startup path
         logger.exception("Could not recover interrupted batches")
     app.state.job_manager = get_job_manager()
+    app.state.lime_job_manager = get_lime_job_manager()
     yield
+    shutdown_lime_job_manager(wait=False)
+    app.state.lime_job_manager = None
     shutdown_job_manager(wait=False)
     app.state.job_manager = None
     logger.info("Shutting down %s", settings.app_name)
@@ -162,5 +169,7 @@ def root() -> RootResponse:
 
 app.include_router(health.router, prefix="/api")
 app.include_router(inspections.router, prefix="/api")
+app.include_router(xai.router, prefix="/api")
+app.include_router(lime.router, prefix="/api")
 app.include_router(history.router, prefix="/api")
 app.include_router(settings_router.router, prefix="/api")
