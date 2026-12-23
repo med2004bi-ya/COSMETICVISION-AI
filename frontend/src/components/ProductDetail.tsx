@@ -9,6 +9,7 @@ import { CropImage } from './ProductCard';
 import { ScoreBars } from './ScoreBars';
 import { Notice } from './States';
 import { XaiPanel } from './XaiPanel';
+import { openProductChat } from './ChatWidget';
 
 function formatRatioPercent(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return '—';
@@ -175,6 +176,16 @@ export function ProductDetail({
                 ) : null}
               </Notice>
             ) : null}
+
+            <button
+  type="button"
+  className="btn btn--primary"
+  onClick={() => {
+    openProductChat(product.batch_id, product.track_id);
+  }}
+>
+  Questionner ce flacon
+</button>
 
             <div className="detail-badges">
               <SeverityBadge severity={product.severity} />

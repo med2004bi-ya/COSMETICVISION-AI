@@ -36,3 +36,10 @@ imageio-ffmpeg>=0.5
 
 # --- Tests ---
 pytest>=8.0
+
+chromadb
+
+sentence-transformers
+
+# --- Chatbot Groq ---
+groq

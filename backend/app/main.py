@@ -1,7 +1,7 @@
 """CosmeticVision AI - FastAPI application entry point."""
 
 from __future__ import annotations
-
+from .routers import chat
 import logging
 from contextlib import asynccontextmanager
 
@@ -173,3 +173,4 @@ app.include_router(xai.router, prefix="/api")
 app.include_router(lime.router, prefix="/api")
 app.include_router(history.router, prefix="/api")
 app.include_router(settings_router.router, prefix="/api")
+app.include_router(chat.router, prefix="/api")

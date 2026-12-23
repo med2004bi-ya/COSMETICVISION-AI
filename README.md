@@ -29,8 +29,8 @@ vision/
 │   │   ├── main.py            # FastAPI app, CORS, error handlers, lifespan, routers
 │   │   ├── config.py          # Pydantic settings (thresholds, Gemini, CV, storage)
 │   │   ├── database.py        # SQLAlchemy engine/session/init
-│   │   ├── models.py          # InspectionBatch, ProductInspection, ProductExplanation
-│   │   ├── schemas.py         # Pydantic API schemas (health, inspections, XAI, reports, settings)
+│   │   ├── models.py          # InspectionBatch, ProductInspection
+│   │   ├── schemas.py         # Pydantic API schemas (health, inspections, reports, settings)
 │   │   ├── errors.py          # APIError -> shared {"error": {...}} envelope
 │   │   ├── dependencies.py    # shared FastAPI dependencies (settings, job manager)
 │   │   ├── api_helpers.py     # ORM -> safe API payloads, progress, storage path guard
@@ -92,9 +92,8 @@ vision/
 │   │   │                      # and components/lime/ (LimePanel, LimeSummary, LimeInfluentialRegions,
 │   │   │                      # LimeVisualizations, LimeTechnicalDetails, lime.types)
 │   │   └── pages/             # DashboardPage, UploadPage, InspectionPage, HistoryPage, SettingsPage
-│   └── tests/                 # node --test unit tests (format, labels, router, thresholds, inspections, xai, lime)
-├── docs/lime.md               # LIME method, API, scientific evaluation and limitations
-├── storage/                   # runtime data: uploads/, outputs/, crops/, evidence/, lime/, SQLite DB (gitignored)
+│   └── tests/                 # node --test unit tests (format, labels, router, thresholds, inspections)
+├── storage/                   # runtime data: uploads/, outputs/, crops/, SQLite DB (gitignored)
 ├── .gitignore
 └── README.md
 ```
@@ -350,6 +349,7 @@ All endpoints are under `/api`; interactive docs are at `/docs`.
 | GET | `/api/history` | Paginated batch list (`page`, `limit` 1-100, optional `status`) |
 | GET | `/api/settings` | Effective non-secret settings and Gemini mode |
 | POST | `/api/settings` | Update or reset runtime decision thresholds |
+| POST | `/api/chat` | Chatbot RAG, avec contexte facultatif de lot et de produit |
 
 Errors use a consistent envelope: `{"error": {"code": "...", "message": "..."}}`. API error codes: `batch_not_found` (404), `product_not_found` (404), `crop_not_available` (404), `video_not_available` (404), `evidence_image_not_available` (404), `batch_not_completed` (409), `unsupported_media_type` (415), `file_too_large` (413), `empty_file` (400), `missing_filename` (400), `invalid_settings` (422), `processing_unavailable` (503), `upload_failed` (500), `validation_error` (422), plus the generic HTTP codes.
 
@@ -374,3 +374,137 @@ Errors use a consistent envelope: `{"error": {"code": "...", "message": "..."}}`
 - If `GET /api/settings` is unavailable, the UI deliberately shows no thresholds and no upload limits (score bars stay neutral, dashboard thresholds show `—`) until the backend recovers; uploads are still accepted and validated by the backend (extension/size errors are returned by the API).
 - Dashboard KPIs are computed in the browser from the newest 100 batches returned by `GET /api/history`, not by a dedicated aggregation endpoint.
 - The annotated video player, product modal and upload rely on browser APIs (`<video>`, XHR upload progress, `File`/drag-and-drop); very old browsers are not supported.
+
+
+## RAG et chatbot conversationnel
+
+CosmeticVision AI intègre un chatbot capable de répondre aux questions
+sur le contrôle qualité, les défauts, les procédures et les inspections.
+
+### Technologies utilisées
+
+- Groq API : génération des réponses conversationnelles.
+- ChromaDB : stockage et recherche des passages documentaires.
+- Sentence Transformers : génération des embeddings.
+- MiniLM multilingue : modèle `paraphrase-multilingual-MiniLM-L12-v2`.
+- FastAPI : endpoint `POST /api/chat`.
+- React et TypeScript : widget conversationnel.
+- SQLite et SQLAlchemy : récupération des résultats d’inspection.
+
+### Fonctionnement
+
+Question utilisateur
+→ Recherche dans ChromaDB
+→ Récupération des passages pertinents
+→ Génération de la réponse avec Groq
+→ Affichage dans le chatbot
+
+Pour une question sur un flacon, le chatbot récupère les résultats
+enregistrés dans SQLite à partir du lot et de la piste sélectionnés.
+
+### Documentation utilisée
+
+Les documents Markdown se trouvent dans `backend/knowledge/`.
+
+- `01_procedure_controle.md`
+- `02_defauts_recherches.md`
+- `03_guide_utilisation.md`
+- `04_seuils_regles_decision.md`
+- `05_faq.md`
+
+### Configuration
+
+Ajouter dans `backend/.env`
+
+```env
+GROQ_API_KEY=your_groq_api_key
+GROQ_MODEL=openai/gpt-oss-120b
+```
+
+Utiliser une clé Groq valide et un modèle accessible sur votre compte.
+La clé doit rester dans le backend.
+
+### Création de l’index RAG
+
+Depuis le dossier `backend/`
+
+```powershell
+python scripts/index_knowledge.py
+```
+
+Cette commande télécharge le modèle d’embeddings si nécessaire et
+enregistre l’index dans `storage/knowledge_index/`.
+
+Après modification des documents Markdown, relancer cette commande.
+
+### Installation des dépendances
+
+Depuis la racine du projet, ouvrir PowerShell.
+
+**1. Installer les dépendances du backend**
+
+```powershell
+cd backend
+### (si vous voulez installer dans une environnement virtuelle)
+### python -m venv venv
+###.\venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+Cette commande installe les bibliothèques nécessaires au backend,
+au RAG et au chatbot, notamment FastAPI, ChromaDB,
+Sentence Transformers et Groq.
+
+**2. Installer les dépendances du frontend**
+
+Dans un deuxième terminal, depuis la racine du projet
+
+```powershell
+cd frontend
+npm ci
+```
+
+**3. Configurer les clés API**
+
+Créer le fichier `backend/.env` à partir de `backend/.env.example`
+et renseigner sa propre clé Groq.
+**met ca dans le fichier :**
+GROQ_API_KEY=ton propre cle groq
+GROQ_MODEL=openai/gpt-oss-120b
+RAG_MAX_DISTANCE=1.0
+### Démarrage et test du chatbot dans l’interface
+
+**1. Démarrer le backend**
+
+Depuis la racine du projet, ouvrir PowerShell.
+
+```powershell
+cd backend
+.\venv\Scripts\Activate.ps1
+python scripts/index_knowledge.py
+python -m uvicorn app.main:app --reload --port 8000
+```
+
+La création de l’index est nécessaire au premier démarrage
+et après modification des documents de connaissances.
+
+**2. Démarrer le frontend**
+
+Ouvrir un deuxième terminal depuis la racine du projet.
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+**3. Tester le chatbot**
+
+Ouvrir http://localhost:5173
+
+- Cliquer sur l’icône du chatbot en bas à droite.
+- Poser une question sur CosmeticVision AI.
+- Vérifier que la réponse s’affiche correctement.
+- Ouvrir le détail d’un flacon et cliquer sur « Questionner ce flacon »
+  pour poser une question sur ses résultats.
+- Utiliser l’icône de réduction pour minimiser le chatbot.
