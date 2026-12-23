@@ -1,3 +1,4 @@
+import { SimpleXaiPanel } from './SimpleXaiPanel';
 import { useEffect, useState, type ReactNode } from 'react';
 import { assetUrl, isAbortError, toApiError, type ApiError } from '../api/client';
 import { getProductXai } from '../api/endpoints';
@@ -83,6 +84,7 @@ function yesNo(value: unknown): string {
 export function XaiPanel({ product }: { product: ProductInspection }) {
   const [state, setState] = useState<XaiLoadState>({ status: 'loading' });
   const [reloadKey, setReloadKey] = useState(0);
+  const [view, setView] = useState<'simple' | 'details'>('simple');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -120,7 +122,33 @@ export function XaiPanel({ product }: { product: ProductInspection }) {
     );
   }
 
-  return <XaiContent data={state.data} trackId={product.track_id} />;
+  return (
+  <div>
+    <div className="simple-xai__switch">
+      <button
+        type="button"
+        className={`btn ${view === 'simple' ? 'btn--primary' : 'btn--ghost'}`}
+        onClick={() => setView('simple')}
+      >
+        Vue simple
+      </button>
+
+      <button
+        type="button"
+        className={`btn ${view === 'details' ? 'btn--primary' : 'btn--ghost'}`}
+        onClick={() => setView('details')}
+      >
+        Détails techniques
+      </button>
+    </div>
+
+    {view === 'simple' ? (
+      <SimpleXaiPanel data={state.data} />
+    ) : (
+      <XaiContent data={state.data} trackId={product.track_id} />
+    )}
+  </div>
+);
 }
 
 function XaiContent({ data, trackId }: { data: ProductXaiResponse; trackId: number }) {
