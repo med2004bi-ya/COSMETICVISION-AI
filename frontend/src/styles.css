@@ -4467,3 +4467,550 @@ select {
     max-width: none;
   }
 }
+/* ===== Thème Laboratoire premium ===== */
+
+:root {
+  color-scheme: light;
+
+  --bg: #f3ede3;
+  --bg-elevated: #f9f5ee;
+  --surface: #fffaf2;
+  --surface-2: #f1e7da;
+  --surface-3: #e9dfd2;
+
+  --border: #e2d5c5;
+  --border-strong: #cbb8a6;
+
+  --text: #382b35;
+  --text-muted: #776574;
+  --text-dim: #806e79;
+
+  --accent: #805768;
+  --accent-2: #a47989;
+  --accent-ink: #ffffff;
+
+  --ok: #19856e;
+  --ok-soft: #d9eee6;
+  --warning: #966713;
+  --warning-soft: #f7e8c5;
+  --danger: #b84458;
+  --danger-soft: #f9dce1;
+  --info: #71618b;
+  --info-soft: #eae2f1;
+  --mock: #805768;
+  --mock-soft: #eee0e7;
+
+  --radius: 18px;
+  --radius-sm: 12px;
+  --radius-xs: 8px;
+
+  --shadow-card: 0 4px 14px rgba(65, 42, 35, 0.06);
+  --shadow-pop: 0 18px 48px rgba(65, 42, 35, 0.18);
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+}
+
+.sidebar {
+  background: #f9f5ee;
+  border-color: var(--border);
+}
+
+.brand-mark__bg {
+  fill: var(--accent);
+}
+
+.brand-mark__stroke,
+.brand-mark__ok {
+  stroke: #ffffff;
+}
+
+.brand__suffix {
+  color: var(--accent);
+}
+
+.nav__link {
+  color: var(--text-muted);
+}
+
+.nav__link:hover {
+  background: #eee3d4;
+  color: var(--text);
+}
+
+.nav__link--active {
+  background: #e7d2ae;
+  color: var(--text);
+  border-color: transparent;
+}
+
+.card,
+.panel,
+.stat-card,
+.product-card,
+.modal {
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: var(--shadow-card);
+}
+
+.stat-card {
+  border-radius: var(--radius);
+}
+
+.stat-card::before {
+  background: var(--accent);
+}
+
+.stat-card__value {
+  color: var(--text);
+}
+
+.stat-card__label,
+.stat-card__hint {
+  color: var(--text-muted);
+}
+
+.stat-card__icon {
+  background: #eee1e7;
+  color: var(--accent);
+}
+
+.btn--primary {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+}
+
+.btn--primary:hover:not(:disabled) {
+  background: #684455;
+  border-color: #684455;
+}
+
+.btn--ghost {
+  color: var(--accent);
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.btn--ghost:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+table {
+  color: var(--text);
+}
+
+th {
+  color: var(--text-muted);
+}
+
+tbody tr:hover {
+  background: var(--surface-2);
+}
+
+input,
+select,
+textarea {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--border-strong);
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.modal-backdrop {
+  background: rgba(56, 43, 53, 0.38);
+}
+/* ===== Corrections du thème Laboratoire premium ===== */
+
+/* Cartes des étapes — capture 1 */
+.step-card {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+  box-shadow: var(--shadow-card);
+}
+
+.step-card__num {
+  background: #e7d2ae;
+  color: #624052;
+  border: 1px solid #d5bd99;
+}
+
+.step-card h2 {
+  color: var(--text);
+}
+
+.step-card p {
+  color: var(--text-muted);
+}
+
+/* Menu latéral — capture 3 */
+.sidebar {
+  background: #f9f5ee;
+  border-right-color: var(--border);
+}
+
+.sidebar__mode {
+  background: #eee5dc;
+  border-color: #d8c8ba;
+}
+
+.sidebar__mode-label,
+.sidebar__mode-note,
+.sidebar__version {
+  color: var(--text-muted);
+}
+
+.sidebar__mode--live strong {
+  color: #326e59;
+}
+
+.sidebar__mode--mock strong {
+  color: #805768;
+}
+
+.sidebar__mode--unconfigured strong {
+  color: #a04b40;
+}
+
+/* Fenêtre de détail — capture 4 */
+.modal {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.modal__header {
+  background: #f9f5ee;
+  border-bottom-color: var(--border);
+  color: var(--text);
+}
+
+.detail-tabs {
+  background: #f1e7da;
+  border-bottom-color: var(--border);
+}
+
+/* Cartes et résultats XAI/LIME — capture 5 */
+.lime-comparison__card,
+.lime-criterion,
+.lime-level,
+.lime-region-card,
+.lime-warning,
+.lime-limitations {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+/* Champs numériques LIME — capture 6 */
+.lime-field input[type='number'] {
+  background: #ffffff;
+  color: #382b35;
+  border: 1px solid #cbb8a6;
+  color-scheme: light;
+}
+
+.lime-field input[type='number']:focus {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.lime-field label {
+  color: var(--text);
+}
+
+/* Code et noms de variables — capture 2 */
+code {
+  background: #eee3d4;
+  color: #684455;
+  border-radius: 5px;
+  padding: 2px 5px;
+}
+
+/* Tableaux */
+thead {
+  background: #eee5da;
+  color: var(--text-muted);
+}
+
+tbody tr {
+  border-color: var(--border);
+}
+
+tbody tr:hover {
+  background: #f1e7da;
+}
+
+/* Cartes produits */
+.product-card {
+  background: var(--surface);
+  color: var(--text);
+}
+
+/* Badges de conformité */
+.badge--verdict-CONFORME,
+.badge--status-COMPLETED {
+  color: #23634f;
+  background: #dceee5;
+  border-color: #b4d9c8;
+}
+
+.badge--verdict-NON_CONFORME,
+.badge--status-FAILED {
+  color: #96374c;
+  background: #f8dce2;
+  border-color: #e7b7c3;
+}
+
+.badge--verdict-A_VERIFIER {
+  color: #805b16;
+  background: #f5e7c5;
+  border-color: #dfca96;
+}
+/* ===== Lisibilité du panneau XAI ===== */
+
+.lime-direction--weak {
+  color: var(--text-muted);
+}
+
+.lime-direction--negative,
+.lime-region-number.lime-direction--negative {
+  color: #315c86;
+  background: #dfebf6;
+  border-color: #b4cce2;
+}
+
+.lime-region-number.lime-direction--weak {
+  color: var(--text-muted);
+  background: #eee5da;
+}
+
+/* Les images gardent un fond sombre pour le contraste */
+.lime-comparison__thumb,
+.lime-lightbox__body {
+  background: #29232a;
+}
+
+/* Sélection de texte */
+::selection {
+  color: #382b35;
+  background: #e7d2ae;
+}
+/* ===== Corrections finales — thème Laboratoire premium ===== */
+
+/* Cartes des preuves visuelles */
+.lime-comparison .lime-comparison__card,
+.lime-comparison__grid .lime-comparison__card {
+  background: #fffaf2;
+  color: #382b35;
+  border-color: #e2d5c5;
+  opacity: 1;
+}
+
+.lime-comparison__card h3,
+.lime-comparison__card h4,
+.lime-comparison__card strong {
+  color: #382b35;
+}
+
+.lime-comparison__card p,
+.lime-comparison__card small,
+.lime-comparison__meta {
+  color: #685564;
+}
+
+.lime-comparison__card--active {
+  border-color: #805768;
+}
+
+/* Fond des images */
+.lime-comparison__thumb {
+  background: #332b32;
+}
+
+/* Filtres des produits */
+.filter-chip {
+  background: #fffaf2;
+  color: #685564;
+  border-color: #cbb8a6;
+}
+
+.filter-chip:hover {
+  background: #f1e7da;
+  color: #382b35;
+}
+
+.filter-chip--active,
+.filter-chip--active:hover {
+  background: #805768;
+  color: #ffffff;
+  border-color: #805768;
+}
+
+.filter-chip__count {
+  color: inherit;
+  opacity: 1;
+}
+
+/* Numéro du flacon sur la photo */
+.product-card__track {
+  background: #fffaf2;
+  color: #382b35;
+  border-color: #cbb8a6;
+}
+
+/* Badge de simulation */
+.product-card__mock {
+  background: #eee0e7;
+  color: #684455;
+  border-color: #cbb3bf;
+}
+
+/* Fond des miniatures */
+.product-card__thumb {
+  background: #eee5da;
+  border-bottom-color: #e2d5c5;
+}
+
+/* Informations sous les photos */
+.product-card__meta,
+.product-card__no-defect {
+  color: #685564;
+}
+
+/* Boutons d’action dans les cartes XAI */
+.lime-comparison__card button:focus-visible {
+  outline: 2px solid #805768;
+  outline-offset: 3px;
+}
+/* ===== Tableau XAI — Laboratoire premium ===== */
+
+.xai-table-wrap {
+  background: #fffaf2;
+  border: 1px solid #e2d5c5;
+  border-radius: 12px;
+  color: #382b35;
+}
+
+.xai-table {
+  background: #fffaf2;
+  color: #382b35;
+}
+
+.xai-table thead,
+.xai-table th {
+  background: #e9dfd2;
+  color: #624b5a;
+}
+
+.xai-table tbody,
+.xai-table tbody tr,
+.xai-table tbody td {
+  background: #fffaf2;
+  color: #382b35;
+  border-color: #e2d5c5;
+}
+
+.xai-table tbody tr:nth-child(even) td {
+  background: #f5eee5;
+}
+
+.xai-table tbody tr:hover td {
+  background: #eee3d4;
+}
+
+.xai-table .xai-cell-note,
+.xai-table .xai-criterion-key,
+.xai-table .xai-threshold-inline,
+.xai-table .xai-comparison {
+  color: #685564;
+}
+
+.xai-table code {
+  background: #e9dfd2;
+  color: #684455;
+}
+
+.xai-table .xai-result--ok {
+  background: #dceee5;
+  color: #23634f;
+  border-color: #b4d9c8;
+}
+
+.xai-table .xai-result--warning {
+  background: #f5e7c5;
+  color: #805b16;
+  border-color: #dfca96;
+}
+
+.xai-table .xai-result--danger {
+  background: #f8dce2;
+  color: #96374c;
+  border-color: #e7b7c3;
+}
+/* ===== Preuves visuelles — Laboratoire premium ===== */
+
+.xai-evidence-grid .xai-evidence-card {
+  background: #fffaf2;
+  border: 1px solid #e2d5c5;
+  color: #382b35;
+  box-shadow: 0 4px 14px rgba(65, 42, 35, 0.06);
+  opacity: 1;
+}
+
+/* Titres des cartes */
+.xai-evidence-card h4 {
+  color: #382b35;
+}
+
+/* Descriptions */
+.xai-evidence-card__note,
+.xai-evidence-card p,
+.xai-evidence-card small {
+  color: #685564;
+}
+
+/* Cadres des images */
+.xai-evidence-card__frame {
+  background: #332b32;
+  border: 1px solid #cbb8a6;
+}
+
+/* Badges verts */
+.xai-evidence-card .xai-flag--on {
+  background: #dceee5;
+  color: #23634f;
+  border-color: #b4d9c8;
+}
+
+/* Badges secondaires */
+.xai-evidence-card .xai-flag--off {
+  background: #eee5da;
+  color: #685564;
+  border-color: #cbb8a6;
+}
+
+/* Boutons */
+.xai-evidence-card .btn {
+  background: #fffaf2;
+  color: #805768;
+  border-color: #cbb8a6;
+}
+
+.xai-evidence-card .btn:hover {
+  background: #e7d2ae;
+  color: #382b35;
+}
