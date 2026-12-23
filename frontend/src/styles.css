@@ -5142,3 +5142,38 @@ tbody tr:hover {
   color: var(--text-muted);
   font-size: 0.85rem;
 }
+/* ===== Lisibilité du texte (à garder à la fin du fichier) ===== */
+
+/* Cartes LIME : fond clair et texte foncé */
+.lime-image-grid .xai-evidence-card { background: #fffaf2; border-color: #e2d5c5; color: #382b35; }
+.lime-image-card__frame { background: #332b32; }
+.lime-image-grid .xai-evidence-card p,
+.lime-image-grid .xai-evidence-card small,
+.lime-legend__note { color: #554450; }
+.lime-image-grid .xai-flag--on,
+.lime-image-grid .xai-flag--off { background: #eee5da; color: #554450; border-color: #cbb8a6; }
+
+/* Titres des messages */
+.notice--info .notice__title, .notice--mock .notice__title { color: #5b3f55; }
+.notice--success .notice__title { color: #23634f; }
+.notice--warning .notice__title { color: #805b16; }
+.notice--danger .notice__title { color: #96374c; }
+
+/* Petites étiquettes (gravité, source, mode) */
+.chip { color: #554450; }
+.chip--severity-NONE, .chip--mode-live { color: #23634f; }
+.chip--severity-LOW, .chip--severity-MEDIUM,
+.chip--mode-unconfigured, .chip--source-fallback { color: #805b16; }
+.chip--severity-HIGH, .chip--defect { color: #96374c; }
+.chip--source-gemini, .chip--tag-info { color: #315c86; }
+.chip--mock, .chip--mode-mock { color: #684455; }
+
+/* Pourcentages des scores */
+.score-row--ok .score-row__value { color: #23634f; }
+.score-row--warning .score-row__value { color: #805b16; }
+.score-row--danger .score-row__value { color: #96374c; }
+
+/* État de l'API dans la barre latérale */
+.conn-status--online { color: #23634f; }
+.conn-status--degraded { color: #805b16; }
+.conn-status--offline { color: #96374c; }
