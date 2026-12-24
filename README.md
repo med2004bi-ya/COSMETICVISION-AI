@@ -803,17 +803,4 @@ Pour ajouter un document au RAG : ajouter un fichier `.md` dans
 - **Bucket privé** : `public-access-prevention` activé.
 - **Base non exposée** : connexion par le connecteur Cloud SQL (`/cloudsql/…`).
 
-### Dépannage
-
-| Symptôme | Cause / solution |
-|---|---|
-| `Empty Google Account OAuth client ID(s)/secret(s)` | Client OAuth IAP non configuré (étape 9) |
-| « Accès bloqué » | Adresse absente des **Utilisateurs test** |
-| « You don't have access » | Rôle `iap.httpsResourceAccessor` manquant pour ce compte |
-| `redirect_uri_mismatch` | URI de redirection du client OAuth incorrecte |
-| Erreur de connexion à la base | Le secret `database-url` ne correspond pas au mot de passe actuel : ajouter une nouvelle version |
-| Le chatbot ignore les documents | Index RAG absent : vérifier `Index prêt` dans les logs du build |
-| `Clé Groq non configurée` | Secret `groq-api-key` vide ou non lisible par `cosmeticvision-sa` |
-
-Logs : `gcloud run services logs read cosmeticvision --region $REGION --limit 50`
 
