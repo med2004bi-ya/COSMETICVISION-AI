@@ -817,20 +817,3 @@ Pour ajouter un document au RAG : ajouter un fichier `.md` dans
 
 Logs : `gcloud run services logs read cosmeticvision --region $REGION --limit 50`
 
-### Coûts estimés (2 semaines)
-
-| Service | Coût approximatif |
-|---|---|
-| Cloud Run (2 vCPU, 4 Gio, toujours actif) | ~4 $ / jour |
-| Cloud SQL `db-g1-small` | ~12 $ |
-| Cloud Build, Artifact Registry, Cloud Storage | quelques centimes à 1 $ |
-| Gemini Decision, Groq | offres gratuites |
-| **Total** | **~70 $**, couvert par le crédit d'essai |
-
-Une alerte de budget à 80 $ est configurée.
-
-### Suppression
-
-Télécharger les rapports CSV utiles, puis supprimer le projet entier :
-**IAM et administration → Paramètres → Arrêter**. Toutes les ressources
-(Cloud Run, Cloud SQL, bucket, secrets, images) sont supprimées.
