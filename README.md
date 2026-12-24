@@ -508,3 +508,329 @@ Ouvrir http://localhost:5173
 - Ouvrir le détail d’un flacon et cliquer sur « Questionner ce flacon »
   pour poser une question sur ses résultats.
 - Utiliser l’icône de réduction pour minimiser le chatbot.
+
+
+## Déploiement sur Google Cloud
+
+L'application est déployée sur **Cloud Run** dans un conteneur Docker unique
+(dashboard React + API FastAPI + YOLOv8n + index RAG). Les données sont
+stockées hors du conteneur pour survivre aux redémarrages et aux mises à jour.
+
+### Architecture
+
+```
+Utilisateur (compte Google autorisé)
+        │ HTTPS
+        ▼
+   IAP : authentification Google + liste d'accès
+        │
+        ▼
+ Cloud Run « cosmeticvision » (2 vCPU, 4 Gio, 1 instance)
+   React + FastAPI + YOLOv8n + ByteTrack + ChromaDB (index RAG)
+     │              │                │              │
+     ▼              ▼                ▼              ▼
+ Cloud SQL      Cloud Storage     Gemini         Groq
+ PostgreSQL 16  /mnt/storage      Decision API   chatbot
+ historique     vidéos, crops,    (verdicts)     (réponses)
+                LIME, réglages
+        ▲
+ Secret Manager : GEMINI_API_KEY, GROQ_API_KEY, DATABASE_URL
+```
+
+### Ressources Google Cloud
+
+| Ressource | Nom | Rôle |
+|---|---|---|
+| Projet | `cosmeticvision` | Regroupe toutes les ressources et la facturation |
+| Région | `europe-west1` | Région unique pour toutes les ressources |
+| Cloud Run | `cosmeticvision` | Exécute l'application |
+| Artifact Registry | `cosmeticvision` | Stocke l'image Docker (`app:vN`) |
+| Cloud SQL | `cosmeticvision-db` (PostgreSQL 16, `db-g1-small`) | Historique des inspections, sauvegarde quotidienne à 02:00 |
+| Cloud Storage | `cosmeticvision-storage-<PROJECT_NUMBER>` | Vidéos, vidéos annotées, crops, images LIME, `runtime_settings.json` |
+| Secret Manager | `gemini-api-key`, `groq-api-key`, `database-url` | Secrets lus par Cloud Run au démarrage |
+| Compte de service | `cosmeticvision-sa` | Identité de l'application (moindre privilège) |
+| IAP | sur le service Cloud Run | Accès réservé aux comptes Google autorisés |
+
+### Où sont stockées les données
+
+| Donnée | Emplacement |
+|---|---|
+| Lots, produits, verdicts, scores, données XAI/LIME | Cloud SQL (`inspection_batches`, `product_inspections`, …) |
+| Vidéos envoyées | `gs://<BUCKET>/uploads/` |
+| Vidéos annotées (H.264) | `gs://<BUCKET>/outputs/batch_<id>/` |
+| Meilleurs crops | `gs://<BUCKET>/crops/batch_<id>/` |
+| Explications LIME | `gs://<BUCKET>/lime/` |
+| Seuils modifiés à l'exécution | `gs://<BUCKET>/runtime_settings.json` |
+| Index RAG (ChromaDB, 46 passages) | Dans l'image : `/srv/storage/knowledge_index`, reconstruit à chaque build |
+
+Le bucket est monté dans le conteneur sur `/mnt/storage` (Cloud Storage FUSE)
+et désigné par `STORAGE_DIR`. La base est désignée par `DATABASE_URL`
+(SQLAlchemy + pilote `psycopg`) : aucun changement de code n'est nécessaire
+entre SQLite (local) et PostgreSQL (cloud).
+
+### Fichiers de déploiement
+
+| Fichier | Rôle |
+|---|---|
+| `Dockerfile` | Build en 2 étapes : compilation React (Node 22), puis Python 3.12 avec PyTorch CPU, dépendances, `yolov8n.pt` et construction de l'index RAG |
+| `.dockerignore` | Exclut `.env`, `node_modules`, `storage/`, tests et poids locaux |
+| `backend/app/cloud.py` | Point d'entrée de production : sert l'API et le dashboard compilé sur la même URL |
+
+En local, rien ne change : `uvicorn app.main:app` et `npm run dev` fonctionnent comme avant.
+
+### Prérequis
+
+- Un compte Google Cloud avec facturation (l'essai gratuit suffit).
+- Une clé **Gemini** (Google AI Studio) et une clé **Groq** (console.groq.com).
+- Les commandes s'exécutent dans **Cloud Shell** (`gcloud`, `git` et Docker sont préinstallés).
+
+> **Saisie des secrets :** les commandes `read -rsp` doivent être collées
+> **seules**. On appuie sur Entrée, puis on colle la valeur quand le terminal
+> l'attend. Ne jamais coller un secret directement dans une commande.
+
+### 1. Variables et projet
+
+```bash
+cat >> ~/.bashrc <<'EOF'
+export PROJECT_ID=cosmeticvision
+export REGION=europe-west1
+EOF
+source ~/.bashrc
+gcloud config set project $PROJECT_ID
+gcloud config set run/region $REGION
+
+PROJECT_NUMBER=$(gcloud projects describe $PROJECT_ID --format='value(projectNumber)')
+cat >> ~/.bashrc <<EOF
+export PROJECT_NUMBER=$PROJECT_NUMBER
+export SA=cosmeticvision-sa@$PROJECT_ID.iam.gserviceaccount.com
+export BUCKET=cosmeticvision-storage-$PROJECT_NUMBER
+export IMAGE_BASE=$REGION-docker.pkg.dev/$PROJECT_ID/cosmeticvision/app
+EOF
+source ~/.bashrc
+```
+
+### 2. Services
+
+```bash
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com \
+  artifactregistry.googleapis.com secretmanager.googleapis.com \
+  sqladmin.googleapis.com storage.googleapis.com iap.googleapis.com
+```
+
+### 3. Comptes de service et droits
+
+```bash
+gcloud iam service-accounts create cosmeticvision-sa --display-name="CosmeticVision AI (application)"
+
+# L'application peut se connecter à Cloud SQL
+gcloud projects add-iam-policy-binding $PROJECT_ID --condition=None \
+  --member="serviceAccount:$SA" --role="roles/cloudsql.client"
+
+# Cloud Build peut construire et publier l'image
+gcloud projects add-iam-policy-binding $PROJECT_ID --condition=None \
+  --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \
+  --role="roles/run.builder"
+```
+
+### 4. Secrets Gemini et Groq
+
+```bash
+gcloud secrets create gemini-api-key --replication-policy=automatic
+gcloud secrets create groq-api-key --replication-policy=automatic
+```
+
+Pour chaque clé, une ligne à la fois :
+
+```bash
+read -rsp "Clé : " KEY; echo
+echo ${#KEY}                       # doit être > 0
+printf '%s' "$KEY" | gcloud secrets versions add gemini-api-key --data-file=-   # ou groq-api-key
+unset KEY
+```
+
+```bash
+for s in gemini-api-key groq-api-key; do
+  gcloud secrets add-iam-policy-binding $s \
+    --member="serviceAccount:$SA" --role="roles/secretmanager.secretAccessor"
+done
+```
+
+### 5. Base Cloud SQL
+
+```bash
+gcloud sql instances create cosmeticvision-db \
+  --database-version=POSTGRES_16 --edition=enterprise --tier=db-g1-small \
+  --region=$REGION --storage-type=SSD --storage-size=10 \
+  --availability-type=zonal --backup-start-time=02:00
+
+gcloud sql databases create cosmeticvision --instance=cosmeticvision-db
+```
+
+Le mot de passe et le secret doivent être créés **dans la même session** :
+
+```bash
+DB_PASS=$(openssl rand -hex 16)
+gcloud sql users create cosmeticvision --instance=cosmeticvision-db --password="$DB_PASS"
+
+SQL_CONN=$(gcloud sql instances describe cosmeticvision-db --format='value(connectionName)')
+echo "export SQL_CONN=$SQL_CONN" >> ~/.bashrc
+
+printf '%s' "postgresql+psycopg://cosmeticvision:${DB_PASS}@/cosmeticvision?host=/cloudsql/${SQL_CONN}" \
+  | gcloud secrets create database-url --replication-policy=automatic --data-file=-
+unset DB_PASS
+
+gcloud secrets add-iam-policy-binding database-url \
+  --member="serviceAccount:$SA" --role="roles/secretmanager.secretAccessor"
+```
+
+### 6. Bucket Cloud Storage
+
+```bash
+gcloud storage buckets create gs://$BUCKET --location=$REGION \
+  --uniform-bucket-level-access --public-access-prevention
+
+gcloud storage buckets add-iam-policy-binding gs://$BUCKET \
+  --member="serviceAccount:$SA" --role="roles/storage.objectUser"
+```
+
+### 7. Construction de l'image
+
+```bash
+gcloud artifacts repositories create cosmeticvision \
+  --repository-format=docker --location=$REGION
+
+cd ~/COSMETICVISION-AI
+gcloud builds submit --tag $IMAGE_BASE:v1 --timeout=3600 --machine-type=e2-highcpu-8
+```
+
+Le build construit aussi l'index RAG. Pour le vérifier :
+`gcloud builds log <BUILD_ID> | grep "Index prêt"`.
+
+### 8. Déploiement sur Cloud Run
+
+```bash
+gcloud run deploy cosmeticvision \
+  --image $IMAGE_BASE:v1 --region $REGION \
+  --service-account $SA \
+  --execution-environment gen2 \
+  --cpu 2 --memory 4Gi \
+  --min-instances 1 --max-instances 1 --concurrency 40 \
+  --no-cpu-throttling --timeout 600 \
+  --add-cloudsql-instances $SQL_CONN \
+  --add-volume name=storage,type=cloud-storage,bucket=$BUCKET \
+  --add-volume-mount volume=storage,mount-path=/mnt/storage \
+  --set-env-vars STORAGE_DIR=/mnt/storage,GEMINI_MOCK_MODE=false,GEMINI_MODEL=gemini-decision-1,GROQ_MODEL=openai/gpt-oss-120b,MAX_UPLOAD_SIZE_MB=30 \
+  --set-secrets GEMINI_API_KEY=gemini-api-key:latest,GROQ_API_KEY=groq-api-key:latest,DATABASE_URL=database-url:latest \
+  --no-allow-unauthenticated
+```
+
+| Option | Raison |
+|---|---|
+| `--min-instances 1 --max-instances 1` | Toujours disponible ; une seule instance, car la file d'attente des vidéos est en mémoire |
+| `--no-cpu-throttling` | L'analyse continue après la réponse HTTP 202 |
+| `--execution-environment gen2` | Requis pour monter le bucket comme dossier |
+| `--timeout 600` | Les explications LIME peuvent être longues |
+| `MAX_UPLOAD_SIZE_MB=30` | Cloud Run limite les requêtes HTTP/1 à 32 Mio |
+
+Vérification :
+
+```bash
+URL=$(gcloud run services describe cosmeticvision --region $REGION --format='value(status.url)')
+echo "export URL=$URL" >> ~/.bashrc
+curl -s -H "Authorization: Bearer $(gcloud auth print-identity-token)" $URL/api/health
+```
+
+Attendu : `"status": "ok"`, base `postgresql+psycopg`, YOLO disponible, Gemini en mode `live`.
+
+### 9. Accès réservé avec IAP
+
+Projet sans organisation, la configuration se fait en deux temps.
+
+**Console**
+1. Cloud Run → `cosmeticvision` → **Sécurité** → *Require authentication* → **Identity-Aware Proxy (IAP)** → redéployer.
+2. Google Auth Platform → **Branding** : audience **External**.
+3. Google Auth Platform → **Audience** → **Utilisateurs test** : ajouter chaque adresse autorisée.
+4. Google Auth Platform → **Clients** → **Web application**, avec l'URI de redirection :
+   `https://iap.googleapis.com/v1/oauth/clientIds/<CLIENT_ID>:handleRedirect`
+
+**Cloud Shell : déclarer le client OAuth**
+
+```bash
+nano /tmp/iap_settings.yaml
+```
+```yaml
+access_settings:
+  oauth_settings:
+    client_id: "<CLIENT_ID>.apps.googleusercontent.com"
+    client_secret: "<CLIENT_SECRET>"
+```
+```bash
+gcloud iap settings set /tmp/iap_settings.yaml --project=$PROJECT_ID
+rm -f /tmp/iap_settings.yaml
+```
+
+**Autoriser un utilisateur** (en plus de l'ajouter aux utilisateurs test) :
+
+```bash
+gcloud iap web add-iam-policy-binding \
+  --member=user:ADRESSE@gmail.com --role=roles/iap.httpsResourceAccessor \
+  --region=$REGION --resource-type=cloud-run --service=cosmeticvision
+```
+
+Lister ou retirer les accès : `gcloud iap web get-iam-policy …` ou
+`gcloud iap web remove-iam-policy-binding …`, avec les mêmes options.
+
+### Mettre à jour l'application
+
+```bash
+cd ~/COSMETICVISION-AI && git pull
+gcloud builds submit --tag $IMAGE_BASE:v2 --timeout=3600 --machine-type=e2-highcpu-8
+gcloud run deploy cosmeticvision --image $IMAGE_BASE:v2 --region $REGION
+```
+
+Incrémenter le tag (`v2`, `v3`…) à chaque mise à jour. La configuration
+(base, bucket, secrets, IAP) est conservée. Éviter de déployer pendant une
+analyse : le lot en cours serait marqué `FAILED` au redémarrage.
+
+Pour ajouter un document au RAG : ajouter un fichier `.md` dans
+`backend/knowledge/`, puis reconstruire l'image.
+
+### Sécurité
+
+- **IAP** : seuls les comptes Google autorisés atteignent l'application (sinon 403).
+- **Moindre privilège** : `cosmeticvision-sa` peut seulement se connecter à Cloud SQL, lire ses 3 secrets et écrire dans son bucket.
+- **Aucun secret dans le code ni sur GitHub** : tout passe par Secret Manager.
+- **Bucket privé** : `public-access-prevention` activé.
+- **Base non exposée** : connexion par le connecteur Cloud SQL (`/cloudsql/…`).
+
+### Dépannage
+
+| Symptôme | Cause / solution |
+|---|---|
+| `Empty Google Account OAuth client ID(s)/secret(s)` | Client OAuth IAP non configuré (étape 9) |
+| « Accès bloqué » | Adresse absente des **Utilisateurs test** |
+| « You don't have access » | Rôle `iap.httpsResourceAccessor` manquant pour ce compte |
+| `redirect_uri_mismatch` | URI de redirection du client OAuth incorrecte |
+| Erreur de connexion à la base | Le secret `database-url` ne correspond pas au mot de passe actuel : ajouter une nouvelle version |
+| Le chatbot ignore les documents | Index RAG absent : vérifier `Index prêt` dans les logs du build |
+| `Clé Groq non configurée` | Secret `groq-api-key` vide ou non lisible par `cosmeticvision-sa` |
+
+Logs : `gcloud run services logs read cosmeticvision --region $REGION --limit 50`
+
+### Coûts estimés (2 semaines)
+
+| Service | Coût approximatif |
+|---|---|
+| Cloud Run (2 vCPU, 4 Gio, toujours actif) | ~4 $ / jour |
+| Cloud SQL `db-g1-small` | ~12 $ |
+| Cloud Build, Artifact Registry, Cloud Storage | quelques centimes à 1 $ |
+| Gemini Decision, Groq | offres gratuites |
+| **Total** | **~70 $**, couvert par le crédit d'essai |
+
+Une alerte de budget à 80 $ est configurée.
+
+### Suppression
+
+Télécharger les rapports CSV utiles, puis supprimer le projet entier :
+**IAM et administration → Paramètres → Arrêter**. Toutes les ressources
+(Cloud Run, Cloud SQL, bucket, secrets, images) sont supprimées.
